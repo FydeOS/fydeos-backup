@@ -72,10 +72,11 @@ create_user() {
 
 authenticate_auth_factor() {
   local password="$1"
+  local keylabel="$2"
 
   cryptohome --action=authenticate_auth_factor \
     --auth_session_id="$AUTH_SESSION_ID" \
-    --key_label="gaia" \
+    --key_label="$keylabel" \
     --password="$password"
 }
 
@@ -85,7 +86,7 @@ try_to_login_as_user() {
   local password="$2"
   info "Trying to login user $email"
   start_auth_session "$email"
-  authenticate_auth_factor "$password"
+  authenticate_auth_factor "$password" "gaia" || authenticate_auth_factor "$password" "local-password"
   prepare_persistent_vault
 }
 
