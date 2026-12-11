@@ -84,16 +84,6 @@ generate_checksum_based_on_email_and_time() {
   echo -n "${email}:${datetime}" | sha256sum | awk '{print $1}'
 }
 
-parse_email_from_preference_file() {
- local file="$1"
- if [[ -f "$file" ]]; then
-   jq -r '.account_info[0].email' "$file" || { error "Failed to parse email from preference file: $file"; echo ""; }
- else
-   error "Unable to find email from preference file: $file"
-   echo ""
- fi
-}
-
 get_mount_path_by_email() {
  local email="$1"
  local hash=""
@@ -101,8 +91,26 @@ get_mount_path_by_email() {
  echo "/home/.shadow/${hash}/mount"
 }
 
+is_user_mounted() {
+  local email="$1"
+  local mounted=""
+  mounted=$(cryptohome --action=is_mounted --user="$email" || true)
+  [[ "$mounted" = "true" ]]
+}
+
+get_primary_session_email() {
+  dbus-send --system --print-reply=literal --dest=org.chromium.SessionManager \
+    /org/chromium/SessionManager \
+    org.chromium.SessionManagerInterface.RetrievePrimarySession 2> /dev/null \
+    | awk 'NF {print $1; exit}' || true
+}
+
 get_current_user_hash_id() {
-  findmnt -T /home/chronos/user -o SOURCE | grep shadow | awk -F/ '{print $6}'
+  local email=""
+  email=$(get_current_user_email 2> /dev/null)
+  if [[ -n "$email" ]]; then
+    get_hash_from_email "$email"
+  fi
 }
 
 get_current_user_base_path() {
@@ -139,8 +147,10 @@ is_current_login() {
     warn "cryptohome is not mounted"
     return 1
   fi
-  if ! findmnt "/home/chronos/user" -o SOURCE | grep -q shadow; then
-    warn "No user mounted at /home/chronos/user"
+  local email=""
+  email=$(get_current_user_email 2> /dev/null)
+  if [[ -z "$email" ]]; then
+    warn "No user is logged in"
     return 2
   fi
   return 0
@@ -148,26 +158,13 @@ is_current_login() {
 
 # get the email of current logged in user
 get_current_user_email() {
-  if ! is_current_login 2> /dev/null; then
+  local email=""
+  email=$(get_primary_session_email)
+  if [[ -z "$email" ]] || ! is_user_mounted "$email"; then
     echo ""
     return
   fi
-  local path=""
-  path=$(get_current_user_chrome_profile_data_path)
-  local email=""
-  email=$(parse_email_from_preference_file "$path/${PREFERENCE_JSON_FILE_NAME}")
-  local hash_from_email=""
-  hash_from_email=$(get_hash_from_email "$email")
-  local hash_from_findmnt=""
-  hash_from_findmnt=$(get_current_user_hash_id)
-  if [[ ! "$hash_from_findmnt" = "$hash_from_email" ]]; then
-    debug "hash_from_findmnt: $hash_from_findmnt, hash_from_email: $hash_from_email"
-    error "Unable to find the correct email of current logged in user"
-    email=""
-  fi
-  if [[ -n "$email" ]]; then
-    info "Get current user email: $email"
-  fi
+  info "Get current user email: $email"
   echo "$email"
 }
 
@@ -194,20 +191,17 @@ generate_key_for_backup_file() {
 }
 
 assert_no_mount_and_not_login() {
-  if is_cryptohome_mounted && ! findmnt "/home/chronos/user" -o SOURCE | grep -q shadow; then
+  if is_cryptohome_mounted && ! is_current_login 2> /dev/null; then
     fatal "cryptohome is mounted, and no user is logged in, you may in a guest session,  try to log out any session, or just reboot and run this script again"
   fi
 }
 
 assert_email_and_current_user_path() {
   local email="$1"
-  local current_user_path=""
-  local path_by_email=""
-  current_user_path="$(get_current_user_base_path)"
-  path_by_email=$(get_mount_path_by_email "$email")
-  if [[ ! "$current_user_path" = "$path_by_email" ]]; then
+  if ! is_user_mounted "$email"; then
     fatal "The email $email is not the current logged-in user"
   fi
+  CURRENT_USER_BASE_PATH=$(get_mount_path_by_email "$email")
 }
 
 set_oobe_complete_mark() {

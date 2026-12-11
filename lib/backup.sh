@@ -5,9 +5,6 @@ source "$SCRIPT_LIB_DIR/version.sh"
 # shellcheck source=./lib/base.sh
 source "$SCRIPT_LIB_DIR/base.sh"
 
-PREFERENCE_JSON_FILE_NAME="Preferences"
-readonly PREFERENCE_JSON_FILE_NAME
-
 MY_FILES_PATH_NAME="MyFiles"
 readonly MY_FILES_PATH_NAME
 DOWNLOADS_PATH_NAME="Downloads" # same with "MyFiles/Downloads", do not clean it or backup it
