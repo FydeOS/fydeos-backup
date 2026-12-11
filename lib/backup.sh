@@ -135,6 +135,7 @@ dar_with_extra() {
   trap "rm -fr $fixed_temp_extra_path" SIGINT SIGTERM ERR
 
   temp_dar_target="${target}_$(date +%s)"
+  local rc=0
   # "${target}_$(date +%s).1.dar" is expected
   if [[ "$WITH_MY_FILES" = "false" ]]; then
     dar -c "$temp_dar_target" -z -K "$key" \
@@ -144,7 +145,7 @@ dar_with_extra() {
         -g "${ANDROID_DATA_SUBDIR_NAME}" \
         -P "${CHROME_PROFILE_SUBDIR_NAME}/${MY_FILES_PATH_NAME}" \
         -P "${CHROME_PROFILE_SUBDIR_NAME}/${DOWNLOADS_PATH_NAME}" \
-        --retry-on-change 5
+        --retry-on-change 5 || rc=$?
   else
     dar -c "$temp_dar_target" -z -K "$key" \
         -R "${base_dir}" \
@@ -152,10 +153,16 @@ dar_with_extra() {
         -g "${CHROME_PROFILE_SUBDIR_NAME}" \
         -g "${ANDROID_DATA_SUBDIR_NAME}" \
         -P "${CHROME_PROFILE_SUBDIR_NAME}/${DOWNLOADS_PATH_NAME}" \
-        --retry-on-change 5
+        --retry-on-change 5 || rc=$?
   fi
   sync
   rm -rf "$fixed_temp_extra_path"
+  # dar exits with 11 when a file changed while being saved; the archive is complete
+  if [[ $rc -eq 11 ]]; then
+    warn "Some files changed while being saved"
+  elif [[ $rc -ne 0 ]]; then
+    fatal "dar failed with exit code $rc"
+  fi
   local expect="${temp_dar_target}.1.dar"
   if [[ -f "$expect" ]]; then
     mv "$expect" "$target"
