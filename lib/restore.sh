@@ -4,6 +4,8 @@
 source "$SCRIPT_LIB_DIR/base.sh"
 # shellcheck source=./lib/base.sh
 source "$SCRIPT_LIB_DIR/json.sh"
+# shellcheck source=./lib/dlc.sh
+source "$SCRIPT_LIB_DIR/dlc.sh"
 
 BACKUP_FILE_CHROME_PROFILE_DIR_NAME="${INTERMEDIATE_BACKUP_RESTORE_FILE_PATH}/${CHROME_PROFILE_SUBDIR_NAME}"
 readonly BACKUP_METADATA_FILE_NAME
@@ -45,9 +47,25 @@ decrypt_uncompress_backup_file_with_dar() {
   echo "Uncompressing $file to $target_path"
   mkdir -p "$target_path"
 
+  local status=()
+  set +o errexit
   head -c "-${BACKUP_FILE_TAIL_SIZE}" "$file" | dar -x - -K "$key" --sequential-read -R "$target_path"
+  status=("${PIPESTATUS[@]}")
+  set -o errexit
+  if [[ "${status[1]}" -ne 0 ]]; then
+    fatal "dar failed with exit code ${status[1]}"
+  fi
+  # 141: head got SIGPIPE because dar stopped reading after the archive end
+  if [[ "${status[0]}" -ne 0 ]] && [[ "${status[0]}" -ne 141 ]]; then
+    fatal "Failed to read backup file $file (exit code ${status[0]})"
+  fi
   local fixed_temp_extra_path="$FIXED_TEMP_EXTRA_DATA_PATH_USED_BY_DAR"
   mv "${target_path}/${fixed_temp_extra_path}"/* "$target_path"
+}
+
+on_restore_exit() {
+  resume_dlc_updater
+  clean_intermediate_files
 }
 
 prepare_backup_files() {
@@ -218,7 +236,9 @@ restore_backup_files() {
 
   print_files_to_restore_disk_usage "$backup_file"
 
-  trap clean_intermediate_files EXIT
+  trap on_restore_exit EXIT
+  pause_dlc_updater
+  wait_for_dlc_idle
   prepare_backup_files "$email" "$pass" "$backup_file"
 
   assert_backup_metadata "$email"

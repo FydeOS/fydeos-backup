@@ -285,6 +285,12 @@ do_restore() {
     path=$(get_mount_path_by_email "$USER_EMAIL")
     restore_path="$path"
     if [[ -d "$restore_path" ]]; then
+      if ! is_cryptohome_mounted && is_user_without_auth_factor "$USER_EMAIL"; then
+        warn "The user $USER_EMAIL exists without any auth factor, probably left by an interrupted restore. Removing it"
+        remove_incomplete_user "$USER_EMAIL"
+      fi
+    fi
+    if [[ -d "$restore_path" ]]; then
       warn "The path $restore_path already exists. The script will try to restore data to this path"
       CREATE_NEW_USER="false"
     fi

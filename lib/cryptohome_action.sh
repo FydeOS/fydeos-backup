@@ -7,10 +7,13 @@ AUTH_SESSION_ID=""
 
 start_auth_session() {
   local email="$1"
-  AUTH_SESSION_ID=$(cryptohome --action=start_auth_session --user="$email" \
-    | grep -oE 'auth_session_id: .*' | awk '{print $2}')
+  local output=""
+  output=$(cryptohome --action=start_auth_session --user="$email" 2>&1 || true)
+  AUTH_SESSION_ID=$(echo "$output" | grep -oE 'auth_session_id: .*' \
+    | awk '{print $2}' || true)
   if [[ -z "$AUTH_SESSION_ID" ]]; then
-    echo "Failed to start auth session"
+    error "Failed to start auth session for $email"
+    error "$output"
     exit 1
   fi
 }
@@ -47,7 +50,7 @@ remove_user_description() {
   local email="$1"
   echo "If you want to remove the user created by this script, please run the commands below:"
   echo "$ cryptohome --action=unmount"
-  echo "$ cryptohome --action=remove --user=${email}"
+  echo "$ cryptohome --action=remove --force --user=${email}"
 }
 
 post_cryptohome_action() {
@@ -65,9 +68,36 @@ create_user() {
   info "Creating user ${email}"
 
   start_auth_session "$email"
-  create_persistent_user
-  prepare_persistent_vault
-  add_auth_factor "$password"
+  if ! create_persistent_user || ! prepare_persistent_vault \
+      || ! add_auth_factor "$password"; then
+    error "Failed to create user ${email}, removing the incomplete user"
+    remove_incomplete_user "$email"
+    exit 1
+  fi
+}
+
+# A vault without any auth factor can never be unlocked; it is what an
+# interrupted create_user leaves behind.
+is_user_without_auth_factor() {
+  local email="$1"
+  local output=""
+  output=$(cryptohome --action=list_auth_factors --user="$email" 2>&1 || true)
+  [[ "$output" == *"CRYPTOHOME_ERROR_NOT_SET"* ]] \
+    && [[ "$output" == *"configured_auth_factors: {}"* ]]
+}
+
+remove_incomplete_user() {
+  local email="$1"
+  if [[ -n "$AUTH_SESSION_ID" ]]; then
+    invalidate_auth_session > /dev/null 2>&1 || true
+    AUTH_SESSION_ID=""
+  fi
+  cryptohome_unmount > /dev/null 2>&1 || true
+  if ! cryptohome --action=remove --force --user="$email" < /dev/null \
+      > /dev/null 2>&1; then
+    warn "Failed to remove the incomplete user ${email}"
+    remove_user_description "$email"
+  fi
 }
 
 authenticate_auth_factor() {
